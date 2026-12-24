@@ -1,0 +1,548 @@
+// DG-1 nixie clock firmware (rev 24 Dec 2026 d: settings page, ship's bells, timer, stopwatch, sunrise/sunset)
+// Board: "ESP32 Dev Module" (esp32 by Espressif Systems, version 3.x)
+// Library needed: "WiFiManager" by tzapu (Library Manager)
+//
+// WHAT IT DOES
+//   - Time from the internet (NTP), UK time with automatic summer time.
+//   - Six IN-14s multiplexed, one tube lit at a time (never two anodes on together).
+//   - IN-3 colon: steady, blinking or off (settings page).
+//   - Brightness follows the room light (light sensor on GPIO35).
+//   - Every 10 minutes a 2 s "slot machine" run through all digits keeps the cathodes healthy.
+//   - New firmware can be sent over WiFi from the Arduino IDE (port "dg1-clock").
+//   - SETTINGS PAGE: on a phone or computer on the same WiFi, open http://dg1-clock.local
+//     (or the clock's IP address, which it shows on the tubes for a few seconds after starting).
+//     12/24 hour, leading zero, colon, date order, brightness, button light, night mode, time zone.
+//     Settings are kept through power cuts.
+//   - SHIP'S BELLS: every half hour the button light flashes the bells of the watch, in pairs (1 to 8).
+//   - TIMER and STOPWATCH: started from the settings page; shown on the tubes while they run.
+//   - SUNRISE / SUNSET: worked out in the clock for the location on the settings page (Fingringhoe).
+//
+// THE BUTTON (on top of the case)
+//   short press        show the date (DD MM YY) for 4 s
+//   press again        (while the date shows) days to Paul's birthday, for 4 s
+//   press again        (while the countdown shows) sunrise for 3 s, then sunset for 3 s
+//   timer running      a press shows the clock for 4 s; hold 3 s cancels the timer
+//   timer finished     tubes and button light flash; a press stops them
+//   stopwatch showing  a press starts / stops it; hold 3 s clears it and goes back to the clock
+//   on 6 November      the clock shows Paul's age every 15 s, spins every hour, and a press shows his age
+//   hold 3 s           slot-machine run, any time you like
+//   hold 10 s          forget the saved WiFi and restart in setup mode
+//
+// WIFI SETUP (first power-up, or when the saved WiFi can't be found)
+//   The tubes cycle and the button LED flashes. On a phone, join the WiFi network
+//   "DG-1 Clock", a setup page opens (if not, browse to 192.168.4.1), pick the home WiFi
+//   and type its password. The clock remembers it and restarts. After 5 minutes with
+//   nobody setting it up, it restarts and tries the saved WiFi again.
+
+#include <WiFi.h>
+#include <WiFiManager.h>
+#include <ArduinoOTA.h>
+#include <time.h>
+#include <sys/time.h>
+#include <WebServer.h>
+#include <Preferences.h>
+#include <ESPmDNS.h>
+
+// ---------------------------------------------------------------- settings you might change
+const char* TZ_UK         = "GMT0BST,M3.5.0/1,M10.5.0";   // UK, with summer time
+const char* TZ_UTC        = "UTC0";                       // UTC all year
+const char* OTA_PASSWORD  = "nixie";   // asked for when uploading over WiFi
+const int   LDR_DARK      = 150;       // light sensor reading in a dark room   (see Serial Monitor)
+const int   LDR_BRIGHT    = 2500;      // light sensor reading in a bright room
+const int   BDAY_DAY      = 6;         // Paul's birthday: 6 November 1964
+const int   BDAY_MONTH    = 11;
+const int   BDAY_YEAR     = 1964;
+
+// ---------------------------------------------------------------- pins (match the board)
+const int ANODE[6]  = {16, 17, 18, 19, 21, 22};               // T1..T6, left to right
+const int CATH[10]  = { 5, 14, 15,  2, 12, 25, 26, 27, 32, 33}; // digits 0..9
+const int PIN_COLON = 23, PIN_LED = 4, PIN_BTN = 34, PIN_LDR = 35;
+
+// ---------------------------------------------------------------- user settings (settings page, kept in flash)
+struct Settings {
+  uint8_t h24 = 1;          // 1 = 24-hour, 0 = 12-hour
+  uint8_t lzero = 1;        // leading zero on the hours
+  uint8_t colonMode = 0;    // 0 steady, 1 blink, 2 off
+  uint8_t dateFmt = 0;      // 0 DD MM YY, 1 MM DD YY, 2 YY MM DD
+  uint8_t autoBright = 1;   // 1 follow the room light, 0 fixed
+  uint8_t bright = 80;      // fixed brightness, %
+  uint8_t minBright = 25;   // dimmest in auto, %
+  uint8_t ledMode = 1;      // button light: 0 off, 1 follows the tubes, 2 fixed
+  uint8_t ledPct = 30;      // button light level, %
+  uint8_t nightOn = 0;      // night mode on/off
+  uint8_t nightStart = 23, nightEnd = 7;   // hours
+  uint8_t nightOff = 0;     // at night: 0 = dim to the minimum, 1 = tubes off (a press wakes them for 15 s)
+  uint8_t spinMins = 10;    // digit spin every N minutes (keeps the tubes healthy)
+  uint8_t tz = 0;           // 0 UK, 1 UTC
+  uint8_t bells = 1;        // ship's bells on the button light
+  float lat = 51.85f, lon = 0.95f;   // for sunrise / sunset: Fingringhoe, Essex
+} S;
+Preferences prefs;
+WebServer web(80);
+
+void loadSettings() {
+  prefs.begin("dg1", true);
+  S.h24 = prefs.getUChar("h24", S.h24);         S.lzero = prefs.getUChar("lzero", S.lzero);
+  S.colonMode = prefs.getUChar("colon", S.colonMode); S.dateFmt = prefs.getUChar("datef", S.dateFmt);
+  S.autoBright = prefs.getUChar("autob", S.autoBright); S.bright = prefs.getUChar("bright", S.bright);
+  S.minBright = prefs.getUChar("minb", S.minBright); S.ledMode = prefs.getUChar("ledm", S.ledMode);
+  S.ledPct = prefs.getUChar("ledp", S.ledPct);  S.nightOn = prefs.getUChar("nighton", S.nightOn);
+  S.nightStart = prefs.getUChar("nights", S.nightStart); S.nightEnd = prefs.getUChar("nighte", S.nightEnd);
+  S.nightOff = prefs.getUChar("nightoff", S.nightOff); S.spinMins = prefs.getUChar("spin", S.spinMins);
+  S.tz = prefs.getUChar("tz", S.tz);
+  S.bells = prefs.getUChar("bells", S.bells);
+  S.lat = prefs.getFloat("lat", S.lat); S.lon = prefs.getFloat("lon", S.lon);
+  prefs.end();
+}
+void saveSettings() {
+  prefs.begin("dg1", false);
+  prefs.putUChar("h24", S.h24); prefs.putUChar("lzero", S.lzero); prefs.putUChar("colon", S.colonMode);
+  prefs.putUChar("datef", S.dateFmt); prefs.putUChar("autob", S.autoBright); prefs.putUChar("bright", S.bright);
+  prefs.putUChar("minb", S.minBright); prefs.putUChar("ledm", S.ledMode); prefs.putUChar("ledp", S.ledPct);
+  prefs.putUChar("nighton", S.nightOn); prefs.putUChar("nights", S.nightStart); prefs.putUChar("nighte", S.nightEnd);
+  prefs.putUChar("nightoff", S.nightOff); prefs.putUChar("spin", S.spinMins); prefs.putUChar("tz", S.tz);
+  prefs.putUChar("bells", S.bells); prefs.putFloat("lat", S.lat); prefs.putFloat("lon", S.lon);
+  prefs.end();
+}
+void applyTimezone() { setenv("TZ", S.tz ? TZ_UTC : TZ_UK, 1); tzset(); }
+
+// ---------------------------------------------------------------- shared with the display task
+const uint8_t BLANK = 10;
+volatile uint8_t shown[6] = {BLANK, BLANK, BLANK, BLANK, BLANK, BLANK};
+volatile uint16_t onUs = 900;          // anode on-time per tube, from brightness
+const uint16_t SLOT_US = 1200;         // time per tube: 6 x 1.2 ms + 1 ms = about 120 Hz
+const uint16_t MIN_GAP_US = 150;       // blanking between tubes (stops ghost digits)
+volatile bool setupMode = false;
+
+// Display task: the only code that touches anodes and cathodes.
+void displayTask(void*) {
+  for (;;) {
+    for (int t = 0; t < 6; t++) {
+      uint8_t d = shown[t];
+      for (int k = 0; k < 10; k++) digitalWrite(CATH[k], k == d ? HIGH : LOW);
+      uint16_t on = onUs;
+      if (on > SLOT_US - MIN_GAP_US) on = SLOT_US - MIN_GAP_US;
+      if (d <= 9) {
+        digitalWrite(ANODE[t], HIGH);
+        delayMicroseconds(on);
+        digitalWrite(ANODE[t], LOW);
+      } else {
+        delayMicroseconds(on);
+      }
+      delayMicroseconds(SLOT_US - on);   // anode off: blanking before the next tube
+    }
+    for (int k = 0; k < 10; k++) digitalWrite(CATH[k], LOW);
+    vTaskDelay(1);                       // lets the rest of the system run
+  }
+}
+
+void setDigits(int a, int b, int c, int d, int e, int f) {
+  shown[0] = a; shown[1] = b; shown[2] = c; shown[3] = d; shown[4] = e; shown[5] = f;
+}
+
+void ledLevel(int v) { ledcWrite(PIN_LED, v); }      // 0..255
+// colon IN-3s: PWM so they dim with the tubes (duty follows the brightness)
+void colon(bool on) { ledcWrite(PIN_COLON, on ? int(255.0f * onUs / (SLOT_US - MIN_GAP_US)) : 0); }
+// button light from the settings: off, following the tubes, or a fixed level
+void buttonLight(bool tubesOff) {
+  if (S.ledMode == 0 || tubesOff) { ledLevel(0); return; }
+  float f = S.ledPct / 100.0f;
+  if (S.ledMode == 1) f *= float(onUs) / (SLOT_US - MIN_GAP_US);
+  ledLevel(int(255.0f * f));
+}
+
+// ---------------------------------------------------------------- brightness
+float ldrAvg = -1;
+bool nightDim = false;                   // set by loop() during night hours (dim option)
+void updateBrightness() {
+  int raw = analogRead(PIN_LDR);
+  ldrAvg = (ldrAvg < 0) ? raw : ldrAvg * 0.95f + raw * 0.05f;
+  float b = (ldrAvg - LDR_DARK) / float(LDR_BRIGHT - LDR_DARK);
+  b = constrain(b, 0.0f, 1.0f);
+  float lo = S.minBright / 100.0f;
+  b = S.autoBright ? lo + (1.0f - lo) * b : S.bright / 100.0f;
+  if (nightDim) b = min(b, lo);
+  b = constrain(b, 0.05f, 1.0f);
+  onUs = uint16_t(b * (SLOT_US - MIN_GAP_US));
+}
+
+// ---------------------------------------------------------------- effects
+void slotMachine(unsigned long ms) {     // all tubes spin through every digit
+  unsigned long t0 = millis();
+  while (millis() - t0 < ms) {
+    unsigned long e = millis() - t0;
+    for (int t = 0; t < 6; t++) shown[t] = (e / 60 + t * 3) % 10;
+    delay(20);
+  }
+}
+
+// ---------------------------------------------------------------- WiFi setup mode
+void onPortalStart(WiFiManager*) {
+  setupMode = true;
+  Serial.println("WiFi setup mode: join 'DG-1 Clock' on a phone");
+}
+
+void setupTask(void*) {                  // tubes cycle and LED flashes while the portal is open
+  for (;;) {
+    if (setupMode) {
+      unsigned long m = millis();
+      for (int t = 0; t < 6; t++) shown[t] = (m / 300 + t) % 10;
+      ledLevel((m / 250) % 2 ? 255 : 0);
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+}
+
+// ---------------------------------------------------------------- timer, stopwatch (set from the settings page)
+volatile unsigned long kitchenEnd = 0;     // millis() when the timer reaches zero; 0 = no timer
+volatile bool kitchenOn = false;
+volatile unsigned long alarmUntil = 0;   // flashing after the timer finishes
+volatile bool swActive = false, swRunning = false;
+volatile unsigned long swStart = 0, swAccum = 0;   // ms
+unsigned long swNow() { return swAccum + (swRunning ? millis() - swStart : 0); }
+void swToggle() {
+  if (swRunning) { swAccum += millis() - swStart; swRunning = false; }
+  else { swStart = millis(); swRunning = true; }
+}
+
+// ---------------------------------------------------------------- sunrise / sunset (NOAA approximation)
+// returns minutes after local midnight, or -1 if the sun doesn't rise / set that day
+int sunEvent(const struct tm& t, bool rising, int utcOffsetMin) {
+  const float D = PI / 180.0f;
+  int N = t.tm_yday + 1;
+  float lngHour = S.lon / 15.0f;
+  float tt = N + ((rising ? 6.0f : 18.0f) - lngHour) / 24.0f;
+  float M = 0.9856f * tt - 3.289f;
+  float L = fmodf(M + 1.916f * sinf(M * D) + 0.020f * sinf(2 * M * D) + 282.634f + 720.0f, 360.0f);
+  float RA = fmodf(atanf(0.91764f * tanf(L * D)) / D + 720.0f, 360.0f);
+  RA += floorf(L / 90.0f) * 90.0f - floorf(RA / 90.0f) * 90.0f;
+  RA /= 15.0f;
+  float sinDec = 0.39782f * sinf(L * D), cosDec = cosf(asinf(sinDec));
+  float cosH = (cosf(90.833f * D) - sinDec * sinf(S.lat * D)) / (cosDec * cosf(S.lat * D));
+  if (cosH > 1.0f || cosH < -1.0f) return -1;
+  float H = (rising ? 360.0f - acosf(cosH) / D : acosf(cosH) / D) / 15.0f;
+  float T = H + RA - 0.06571f * tt - 6.622f;
+  float UT = fmodf(T - lngHour + 48.0f, 24.0f);
+  int mins = int(UT * 60.0f + 0.5f) + utcOffsetMin;
+  return (mins % 1440 + 1440) % 1440;
+}
+int utcOffsetMinutes(time_t now) {
+  struct tm l, u; localtime_r(&now, &l); gmtime_r(&now, &u);
+  int d = (l.tm_hour - u.tm_hour) * 60 + (l.tm_min - u.tm_min);
+  if (l.tm_yday != u.tm_yday) d += (l.tm_yday > u.tm_yday || (l.tm_yday == 0 && u.tm_yday > 300)) ? 1440 : -1440;
+  return d;
+}
+
+// ---------------------------------------------------------------- button
+// 10k pull-up: reads HIGH normally, LOW while pressed
+unsigned long pressStart = 0;
+bool wasPressed = false, longDone = false;
+unsigned long showDateUntil = 0, showCountUntil = 0, showAgeUntil = 0, showSunUntil = 0, showClockUntil = 0;
+volatile bool nightNowFlag = false;
+bool isBirthday(const struct tm& t) { return t.tm_mday == BDAY_DAY && t.tm_mon + 1 == BDAY_MONTH; }
+
+// whole days from today to the next birthday (0 on the day). Uses noon to stay clear of clock changes.
+int daysToBirthday(const struct tm& now) {
+  struct tm a = {}; a.tm_year = now.tm_year; a.tm_mon = now.tm_mon; a.tm_mday = now.tm_mday; a.tm_hour = 12; a.tm_isdst = -1;
+  struct tm b = a; b.tm_mon = BDAY_MONTH - 1; b.tm_mday = BDAY_DAY;
+  time_t ta = mktime(&a), tb = mktime(&b);
+  if (tb < ta) { b = a; b.tm_year += 1; b.tm_mon = BDAY_MONTH - 1; b.tm_mday = BDAY_DAY; tb = mktime(&b); }
+  return int((tb - ta + 43200) / 86400);
+}
+
+unsigned long wakeUntil = 0;             // night mode "tubes off": a press shows the time for 15 s
+void onShortPress() {
+  unsigned long now = millis();
+  bool wasAsleep = now >= wakeUntil;
+  wakeUntil = now + 15000;
+  if (S.nightOn && S.nightOff && wasAsleep && nightNowFlag) return;   // first press just wakes the tubes
+  if (alarmUntil && now < alarmUntil) { alarmUntil = 0; return; }        // timer finished: a press silences it
+  if (swActive) { swToggle(); return; }                                  // stopwatch: start / stop
+  if (kitchenOn) { showClockUntil = now + 4000; return; }                  // timer running: peek at the clock
+  if (now < showCountUntil) { showCountUntil = 0; showSunUntil = now + 6000; return; }   // third press: sun times
+  struct tm t; time_t s = time(nullptr); localtime_r(&s, &t);
+  if (isBirthday(t) && now >= showAgeUntil && now >= showDateUntil) { showAgeUntil = now + 4000; return; }
+  if (now < showDateUntil) { showDateUntil = 0; showCountUntil = now + 4000; return; }   // second press: countdown
+  showAgeUntil = 0; showCountUntil = 0; showSunUntil = 0; showDateUntil = now + 4000;
+}
+
+void handleButton() {
+  bool pressed = digitalRead(PIN_BTN) == LOW;
+  unsigned long now = millis();
+  if (pressed && !wasPressed) { pressStart = now; longDone = false; }
+  if (pressed && !longDone && now - pressStart > 10000) {
+    longDone = true;
+    Serial.println("Button held 10 s: forgetting WiFi and restarting");
+    setDigits(0, 0, 0, 0, 0, 0);
+    delay(1000);
+    WiFiManager wm; wm.resetSettings();
+    ESP.restart();
+  }
+  if (!pressed && wasPressed) {
+    unsigned long held = now - pressStart;
+    if (held > 3000 && held <= 10000) {
+      if (swActive) { swActive = false; swRunning = false; swAccum = 0; }   // clear the stopwatch
+      else if (kitchenOn) { kitchenOn = false; kitchenEnd = 0; }                   // cancel the timer
+      else slotMachine(2000);
+    }
+    else if (held > 40) onShortPress();
+  }
+  wasPressed = pressed;
+}
+
+// ---------------------------------------------------------------- over-the-air updates
+// OTA runs in its own task on core 0. On core 1 it only got the gaps left by the display task, and the
+// password check (a slow PBKDF2 hash) took so long that the Arduino IDE gave up: "No Answer to our Authentication".
+// ---------------------------------------------------------------- settings page (http://dg1-clock.local)
+String sel(const char* name, const char* label, const char* const* opts, int n, int v) {
+  String h = "<label>" + String(label) + "<select name='" + name + "'>";
+  for (int i = 0; i < n; i++) h += "<option value='" + String(i) + "'" + (i == v ? " selected" : "") + ">" + opts[i] + "</option>";
+  return h + "</select></label>";
+}
+String num(const char* name, const char* label, int v, int lo, int hi, const char* unit) {
+  return "<label>" + String(label) + "<span><input type='number' name='" + name + "' min='" + lo + "' max='" + hi +
+         "' value='" + v + "'> " + unit + "</span></label>";
+}
+void handleRoot() {
+  static const char* const YN[] = {"Off", "On"};
+  static const char* const H[] = {"12-hour", "24-hour"};
+  static const char* const COL[] = {"Steady", "Blinking", "Off"};
+  static const char* const DF[] = {"Day Month Year", "Month Day Year", "Year Month Day"};
+  static const char* const BR[] = {"Fixed", "Follow the room light"};
+  static const char* const LED[] = {"Off", "Follow the tubes", "Fixed"};
+  static const char* const NO[] = {"Dim the tubes", "Turn the tubes off"};
+  static const char* const TZ[] = {"UK (with summer time)", "UTC"};
+  String h = F("<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<title>DG-1 settings</title><style>body{font:17px system-ui,sans-serif;background:#0f1c1b;color:#efe6d8;margin:0;padding:18px;max-width:520px}"
+    "h1{color:#ff6a2b;font-size:28px;margin:0 0 4px}h2{color:#d08a52;font-size:18px;margin:22px 0 6px}"
+    "label{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #2b403e}"
+    "select,input{font-size:16px;padding:6px;border-radius:6px;border:1px solid #d08a52;background:#162827;color:#efe6d8}"
+    "input{width:70px}button{margin-top:20px;font-size:18px;padding:12px 26px;border-radius:24px;border:0;background:#ff6a2b;color:#1a0d05}"
+    "p{color:#b9b0a2;font-size:15px}</style></head><body><h1>DG-1 settings</h1><p>Changes take effect as soon as you save, and are kept through power cuts.</p><form action='/save'>");
+  h += "<h2>Time</h2>" + sel("h24", "Clock", H, 2, S.h24) + sel("lzero", "Leading zero (09:05)", YN, 2, S.lzero)
+     + sel("tz", "Time zone", TZ, 2, S.tz) + sel("colon", "Colon", COL, 3, S.colonMode) + sel("datef", "Date order", DF, 3, S.dateFmt);
+  h += "<h2>Brightness</h2>" + sel("autob", "Brightness", BR, 2, S.autoBright) + num("bright", "Fixed level", S.bright, 10, 100, "%")
+     + num("minb", "Dimmest in a dark room", S.minBright, 5, 100, "%");
+  h += "<h2>Button light</h2>" + sel("ledm", "Button light", LED, 3, S.ledMode) + num("ledp", "Level", S.ledPct, 0, 100, "%");
+  h += "<h2>Night</h2>" + sel("nighton", "Night mode", YN, 2, S.nightOn) + num("nights", "From", S.nightStart, 0, 23, ":00")
+     + num("nighte", "Until", S.nightEnd, 0, 23, ":00") + sel("nightoff", "At night", NO, 2, S.nightOff);
+  h += "<h2>Tube care</h2>" + num("spin", "Digit spin every", S.spinMins, 5, 60, "min");
+  h += "<h2>Ship's bells</h2>" + sel("bells", "Bells on the button light", YN, 2, S.bells);
+  h += "<h2>Sunrise and sunset</h2><label>Latitude<input type='number' step='0.01' name='lat' value='" + String(S.lat, 2) + "'></label>"
+       "<label>Longitude (east +)<input type='number' step='0.01' name='lon' value='" + String(S.lon, 2) + "'></label>";
+  h += F("<p>The spin runs every digit on every tube, which keeps the unused ones healthy. Every 10 to 15 minutes is ideal.</p>"
+         "<button type='submit'>Save</button></form>"
+         "<h2>Timer</h2><form action='/timer'><label>Minutes<input type='number' name='m' min='1' max='600' value='10'></label>"
+         "<button type='submit'>Start timer</button></form><form action='/timer'><input type='hidden' name='m' value='0'>"
+         "<button type='submit' style='background:#d08a52'>Stop timer</button></form>"
+         "<h2>Stopwatch</h2><p>The button on the clock also starts and stops it while it's showing.</p>"
+         "<form action='/sw'><button name='a' value='go'>Start / stop</button> <button name='a' value='clear' style='background:#d08a52'>Clear</button></form>"
+         "</body></html>");
+  web.send(200, "text/html", h);
+}
+int argClamp(const char* n, int cur, int lo, int hi) { return web.hasArg(n) ? constrain(web.arg(n).toInt(), lo, hi) : cur; }
+void handleSave() {
+  S.h24 = argClamp("h24", S.h24, 0, 1);            S.lzero = argClamp("lzero", S.lzero, 0, 1);
+  S.tz = argClamp("tz", S.tz, 0, 1);               S.colonMode = argClamp("colon", S.colonMode, 0, 2);
+  S.dateFmt = argClamp("datef", S.dateFmt, 0, 2);  S.autoBright = argClamp("autob", S.autoBright, 0, 1);
+  S.bright = argClamp("bright", S.bright, 10, 100); S.minBright = argClamp("minb", S.minBright, 5, 100);
+  S.ledMode = argClamp("ledm", S.ledMode, 0, 2);   S.ledPct = argClamp("ledp", S.ledPct, 0, 100);
+  S.nightOn = argClamp("nighton", S.nightOn, 0, 1); S.nightStart = argClamp("nights", S.nightStart, 0, 23);
+  S.nightEnd = argClamp("nighte", S.nightEnd, 0, 23); S.nightOff = argClamp("nightoff", S.nightOff, 0, 1);
+  S.spinMins = argClamp("spin", S.spinMins, 5, 60);
+  S.bells = argClamp("bells", S.bells, 0, 1);
+  if (web.hasArg("lat")) S.lat = constrain(web.arg("lat").toFloat(), -66.0f, 66.0f);
+  if (web.hasArg("lon")) S.lon = constrain(web.arg("lon").toFloat(), -180.0f, 180.0f);
+  saveSettings(); applyTimezone();
+  web.sendHeader("Location", "/"); web.send(303);
+}
+
+void handleTimer() {
+  int m = web.hasArg("m") ? constrain(web.arg("m").toInt(), 0, 600) : 0;
+  if (m > 0) { swActive = false; swRunning = false; alarmUntil = 0; kitchenEnd = millis() + (unsigned long)m * 60000UL; kitchenOn = true; }
+  else { kitchenOn = false; kitchenEnd = 0; alarmUntil = 0; }
+  web.sendHeader("Location", "/"); web.send(303);
+}
+void handleSw() {
+  String a = web.arg("a");
+  if (a == "clear") { swActive = false; swRunning = false; swAccum = 0; }
+  else { if (!swActive) { swActive = true; swAccum = 0; swRunning = false; kitchenOn = false; } swToggle(); }
+  web.sendHeader("Location", "/"); web.send(303);
+}
+
+// OTA and the settings page run in their own task on core 0, clear of the display task on core 1.
+void otaTask(void*) {
+  for (;;) { ArduinoOTA.handle(); web.handleClient(); vTaskDelay(pdMS_TO_TICKS(5)); }
+}
+
+// ---------------------------------------------------------------- setup and loop
+void setup() {
+  Serial.begin(115200);
+  for (int i = 0; i < 6; i++)  { pinMode(ANODE[i], OUTPUT); digitalWrite(ANODE[i], LOW); }
+  for (int i = 0; i < 10; i++) { pinMode(CATH[i], OUTPUT);  digitalWrite(CATH[i], LOW); }
+  ledcAttach(PIN_COLON, 1000, 8); ledcWrite(PIN_COLON, 0);
+  pinMode(PIN_BTN, INPUT); pinMode(PIN_LDR, INPUT);
+  ledcAttach(PIN_LED, 1000, 8); ledLevel(0);
+  Serial.println("\nDG-1 clock starting");
+  loadSettings();
+
+  xTaskCreatePinnedToCore(displayTask, "display", 2048, nullptr, 3, nullptr, 1);
+  xTaskCreatePinnedToCore(setupTask, "setupfx", 2048, nullptr, 1, nullptr, 0);
+
+  slotMachine(1500);                     // hello
+  setDigits(BLANK, BLANK, BLANK, BLANK, BLANK, BLANK);
+
+  WiFiManager wm;
+  wm.setAPCallback(onPortalStart);
+  wm.setConfigPortalTimeout(300);        // 5 minutes, then restart and try again
+  wm.setHostname("dg1-clock");
+  if (!wm.autoConnect("DG-1 Clock")) {
+    Serial.println("No WiFi set up in time: restarting");
+    ESP.restart();
+  }
+  setupMode = false;
+  Serial.print("WiFi connected, IP "); Serial.println(WiFi.localIP());
+
+  configTzTime(S.tz ? TZ_UTC : TZ_UK, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+
+  ArduinoOTA.setHostname("dg1-clock");
+  ArduinoOTA.setPassword(OTA_PASSWORD);
+  ArduinoOTA.onStart([]() { setDigits(BLANK, BLANK, BLANK, BLANK, BLANK, BLANK); colon(false); });
+  ArduinoOTA.begin();
+  web.on("/", handleRoot); web.on("/save", handleSave); web.on("/timer", handleTimer); web.on("/sw", handleSw); web.begin();
+  MDNS.addService("http", "tcp", 80);     // announce the settings page as dg1-clock.local
+  xTaskCreatePinnedToCore(otaTask, "ota", 8192, nullptr, 1, nullptr, 0);
+  // show the IP address so the settings page can be found: e.g. 192 168, then 001 195
+  IPAddress ip = WiFi.localIP();
+  setDigits(ip[0] / 100, ip[0] / 10 % 10, ip[0] % 10, ip[1] / 100, ip[1] / 10 % 10, ip[1] % 10); delay(2500);
+  setDigits(ip[2] / 100, ip[2] / 10 % 10, ip[2] % 10, ip[3] / 100, ip[3] / 10 % 10, ip[3] % 10); delay(2500);
+  setDigits(BLANK, BLANK, BLANK, BLANK, BLANK, BLANK);
+}
+
+unsigned long lastLdr = 0, lastPrint = 0;
+bool tubesOff = false;
+int lastBellKey = -1; unsigned long bellStart = 0; int bellCount = 0;
+// ship's bells: strikes in pairs, 0.3 s apart within a pair, 1 s between pairs; light on 0.15 s per strike
+bool bellLight(unsigned long m) {
+  if (!bellCount || m < bellStart) return false;
+  unsigned long e = m - bellStart;
+  for (int i = 0; i < bellCount; i++) {
+    unsigned long at = (i / 2) * 1000UL + (i % 2) * 300UL;
+    if (e >= at && e < at + 150) return true;
+  }
+  if (e > (unsigned long)((bellCount + 1) / 2) * 1000UL + 500) bellCount = 0;
+  return false;
+}
+bool inNight(int h) {
+  if (!S.nightOn || S.nightStart == S.nightEnd) return false;
+  return S.nightStart < S.nightEnd ? (h >= S.nightStart && h < S.nightEnd) : (h >= S.nightStart || h < S.nightEnd);
+}
+int lastSlotMinute = -1, lastBdayHour = -1;
+
+void loop() {
+  handleButton();
+  unsigned long m = millis();
+  if (m - lastLdr > 20) {
+    lastLdr = m; updateBrightness();
+    bool alarmFlash = alarmUntil && m < alarmUntil && (m / 250) % 2;
+    if (bellLight(m) || alarmFlash) ledLevel(255); else buttonLight(tubesOff);
+  }
+  if (kitchenOn && m >= kitchenEnd) { kitchenOn = false; kitchenEnd = 0; alarmUntil = m + 60000; }   // timer done: flash for a minute
+  if (alarmUntil && m >= alarmUntil) alarmUntil = 0;
+
+  struct timeval tv; gettimeofday(&tv, nullptr);
+  if (tv.tv_sec < 1700000000) {          // no time from the internet yet: gentle wait pattern
+    for (int t = 0; t < 6; t++) shown[t] = (t == (m / 400) % 6) ? 0 : BLANK;
+    colon(false);
+    delay(10);
+    return;
+  }
+
+  struct tm now; localtime_r(&tv.tv_sec, &now);
+  bool night = inNight(now.tm_hour);
+  nightNowFlag = night;
+  nightDim = night && !S.nightOff;
+  tubesOff = night && S.nightOff && m >= wakeUntil && !kitchenOn && !alarmUntil && !swActive;
+  // ship's bells at :00 and :30 (a few seconds' grace so a digit spin doesn't swallow them)
+  int bellKey = now.tm_hour * 2 + (now.tm_min >= 30);
+  if (S.bells && !night && (now.tm_min == 0 || now.tm_min == 30) && now.tm_sec < 6 && bellKey != lastBellKey) {
+    lastBellKey = bellKey;
+    int n = ((now.tm_hour % 4) * 60 + now.tm_min) / 30;
+    bellCount = n == 0 ? 8 : n; bellStart = m + 300;
+  }
+  if (tubesOff) {                        // night mode, tubes off: nothing lit until a press
+    setDigits(BLANK, BLANK, BLANK, BLANK, BLANK, BLANK);
+    colon(false);
+    delay(10);
+    return;
+  }
+  bool bday = isBirthday(now);
+  int age = now.tm_year + 1900 - BDAY_YEAR;
+  // on the birthday: a longer spin on every hour (it replaces the 10-minute one at :00)
+  if (bday && now.tm_min == 0 && now.tm_sec == 0 && now.tm_hour != lastBdayHour) {
+    lastBdayHour = now.tm_hour; lastSlotMinute = 0;
+    colon(false);
+    slotMachine(4000);
+    return;
+  }
+  // every few minutes (setting), on the minute: slot machine (keeps unused cathodes clean)
+  if (now.tm_min % S.spinMins == 0 && now.tm_sec == 0 && now.tm_min != lastSlotMinute) {
+    lastSlotMinute = now.tm_min;
+    colon(false);
+    slotMachine(2000);
+    return;
+  }
+
+  bool ageNow = (m < showAgeUntil) || (bday && now.tm_sec % 15 >= 12);
+  if (alarmUntil && m < alarmUntil) {                // timer finished: 00 00 00 flashing
+    if ((m / 250) % 2) setDigits(0, 0, 0, 0, 0, 0); else setDigits(BLANK, BLANK, BLANK, BLANK, BLANK, BLANK);
+    colon(false);
+  } else if (kitchenOn && m >= showClockUntil) {       // timer: hours minutes seconds left
+    unsigned long left = (kitchenEnd - m + 999) / 1000;
+    int hh = left / 3600, mm = left / 60 % 60, ss = left % 60;
+    setDigits(hh ? hh / 10 : BLANK, hh ? hh % 10 : BLANK, mm / 10, mm % 10, ss / 10, ss % 10);
+    colon(true);
+  } else if (swActive) {                             // stopwatch: MM SS hundredths, then HH MM SS after an hour
+    unsigned long t = swNow();
+    if (t < 3600000UL) { int mm = t / 60000, ss = t / 1000 % 60, cs = t / 10 % 100;
+      setDigits(mm / 10, mm % 10, ss / 10, ss % 10, cs / 10, cs % 10); }
+    else { int hh = t / 3600000UL % 100, mm = t / 60000 % 60, ss = t / 1000 % 60;
+      setDigits(hh / 10, hh % 10, mm / 10, mm % 10, ss / 10, ss % 10); }
+    colon(swRunning ? (m / 500) % 2 == 0 : true);
+  } else if (m < showSunUntil) {                     // sunrise for 3 s, then sunset; button light on for sunrise
+    bool rise = (showSunUntil - m) > 3000;
+    int t = sunEvent(now, rise, utcOffsetMinutes(tv.tv_sec));
+    if (t < 0) setDigits(BLANK, BLANK, BLANK, BLANK, BLANK, BLANK);
+    else { int hh = t / 60, mm = t % 60; if (!S.h24) { hh %= 12; if (hh == 0) hh = 12; }
+      setDigits(BLANK, hh / 10, hh % 10, mm / 10, mm % 10, BLANK); }
+    colon(true);
+    ledLevel(rise ? 255 : 0);
+  } else if (ageNow) {
+    setDigits(BLANK, BLANK, age / 10 % 10, age % 10, BLANK, BLANK);
+    colon(false);
+  } else if (m < showCountUntil) {
+    int d = daysToBirthday(now);
+    setDigits(BLANK, BLANK, BLANK, d >= 100 ? d / 100 : BLANK, d >= 10 ? d / 10 % 10 : BLANK, d % 10);
+    colon(false);
+  } else if (m < showDateUntil) {
+    int yy = now.tm_year % 100, mo = now.tm_mon + 1, dd = now.tm_mday;
+    if (S.dateFmt == 1)      setDigits(mo / 10, mo % 10, dd / 10, dd % 10, yy / 10, yy % 10);
+    else if (S.dateFmt == 2) setDigits(yy / 10, yy % 10, mo / 10, mo % 10, dd / 10, dd % 10);
+    else                     setDigits(dd / 10, dd % 10, mo / 10, mo % 10, yy / 10, yy % 10);
+    colon(false);
+  } else {
+    int h = now.tm_hour;
+    if (!S.h24) { h %= 12; if (h == 0) h = 12; }
+    int h10 = h / 10;
+    setDigits((h10 == 0 && !S.lzero) ? BLANK : h10, h % 10,
+              now.tm_min / 10, now.tm_min % 10, now.tm_sec / 10, now.tm_sec % 10);
+    colon(S.colonMode == 0 || (S.colonMode == 1 && tv.tv_usec < 500000));
+  }
+
+  if (m - lastPrint > 5000) {
+    lastPrint = m;
+    Serial.printf("%02d:%02d:%02d  light sensor %d  brightness %d%%\n",
+                  now.tm_hour, now.tm_min, now.tm_sec, int(ldrAvg), int(100 * onUs / (SLOT_US - MIN_GAP_US)));
+  }
+  delay(10);
+}

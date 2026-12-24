@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DG-1 nixie clock</title>
+<meta name="claude:search" content="A keepsake page for a hand-built six-tube nixie clock called DG-1, given as a Christmas present. It explains how to set the clock up on home WiFi, what the button does, how nixie tubes and the controller work, shows the circuit diagrams and code, and tells the story of the build in photos. Dark glass-green page with glowing orange numerals and copper details, like a vintage instrument manual.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;700&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0f1c1b;--bg2:#162827;--ink:#efe6d8;--dim:#b9b0a2;--cu:#d08a52;--neon:#ff6a2b;--rule:#2b403e}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Source Sans 3",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Saira Condensed","Arial Narrow",sans-serif;font-weight:700;line-height:1.05;margin:0 0 .5em}
+h2{font-size:clamp(32px,4.5vw,48px)}h3{font-size:24px;color:var(--cu)}
+p{margin:0 0 1em;max-width:68ch}
+a{color:var(--cu)}
+img{max-width:100%;display:block}
+.band{padding:clamp(36px,5vw,72px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,56px);align-items:center}
+.hero h1{font-size:clamp(56px,9vw,112px);color:var(--ink)}
+.hero .sub{font-size:clamp(19px,2vw,23px);color:var(--dim);max-width:30ch}
+.clock{display:flex;gap:6px;align-items:center;margin:26px 0 8px;font:700 clamp(40px,6vw,64px)/1 "Saira Condensed",sans-serif}
+.clock span{display:grid;place-items:center;width:1.05em;height:1.55em;border-radius:.5em .5em .2em .2em;background:linear-gradient(#ffffff10,#ffffff04);border:1px solid #ffffff22;color:var(--neon);text-shadow:0 0 6px #ff6a2b,0 0 18px #ff4a0a}
+.clock i{width:8px;height:8px;border-radius:50%;background:var(--neon);box-shadow:0 0 10px #ff6a2b;margin:0 2px;display:block}
+.clock b{display:grid;gap:18px}
+.clock .off i{opacity:.15;box-shadow:none}
+.small{font-size:14px;color:var(--dim)}
+.hero figure{margin:0}.hero img,.hero video{border-radius:10px;box-shadow:0 20px 50px #0008;width:100%;display:block}
+@media(max-width:760px){.hero{grid-template-columns:minmax(0,1fr)}.hero figure{order:-1}}
+</style>
+<header class="band"><div class="wrap hero">
+  <div>
+    <h1>DG-1</h1>
+    <p class="sub">A six-tube nixie clock, made by Doug for Paul. Christmas 2026.</p>
+    <div class="clock" id="clk" aria-label="The time now, drawn as nixie digits">
+      <span>0</span><span>0</span><b id="c1"><i></i><i></i></b><span>0</span><span>0</span><b id="c2"><i></i><i></i></b><span>0</span><span>0</span>
+    </div>
+    <p class="small">The time now, the way DG-1 shows it.</p>
+  </div>
+  <figure><video id="hv" src="img/firstlight.mp4" poster="img/hero.jpg" autoplay muted loop playsinline aria-label="DG-1 running: six glowing orange nixie tubes showing the time, with glowing colon lamps between them, on a wooden case"></video><figcaption class="small" style="margin-top:8px">First light, 23 December 2026.</figcaption></figure>
+</div></header>
+
+<style>
+.note{background:var(--bg2);border-block:1px solid var(--rule)}
+.note blockquote{margin:0;font:500 clamp(22px,2.6vw,30px)/1.35 "Saira Condensed",sans-serif;max-width:46ch}
+.note cite{display:block;margin-top:14px;font-style:normal;color:var(--cu);font-size:17px}
+</style>
+<section class="band note"><div class="wrap">
+  <blockquote>Paul, I wanted to make you something rather than buy it. Old instruments, glowing glass and a bit of engineering seemed about right. It took most of December, a few hundred solder joints and one blown fuse. Happy Christmas.</blockquote>
+  <cite>Doug</cite>
+</div></section>
+
+<style>
+.steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;max-width:900px;margin:26px 0 0;padding:0;list-style:none;counter-reset:s}
+.steps li{background:var(--bg2);border:1px solid var(--rule);border-radius:10px;padding:18px 18px 16px;counter-increment:s}
+.steps li::before{content:counter(s);display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--neon);color:#1a0d05;font:700 19px "Saira Condensed",sans-serif;margin-bottom:10px}
+.steps strong{display:block;font-size:18px;margin-bottom:4px}
+.btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px;margin-top:22px}
+.btn{border-top:3px solid var(--cu);padding-top:12px}
+.btn .k{font:700 30px/1 "Saira Condensed",sans-serif;color:var(--cu)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);margin-top:44px}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){.steps{grid-template-columns:minmax(0,1fr)}}
+.warn{border:1px solid var(--neon);border-radius:10px;padding:16px 18px}
+.warn h3{color:var(--neon)}
+</style>
+<section class="band" id="setup"><div class="wrap">
+  <h2>Setting it up at home</h2>
+  <p>DG-1 gets the time from the internet, so it needs your WiFi once. It remembers it after that, through power cuts and unplugging.</p>
+  <ol class="steps">
+    <li><strong>Plug it in</strong>When it can't find a WiFi it knows, the tubes start counting and the button glows on and off. That's setup mode.</li>
+    <li><strong>Join "DG-1 Clock"</strong>On your phone, open WiFi settings and join the network called <b>DG-1 Clock</b>.</li>
+    <li><strong>Pick your WiFi</strong>A setup page opens by itself. If it doesn't, open a browser and go to <b>192.168.4.1</b>. Choose your network and type its password.</li>
+    <li><strong>Done</strong>The clock restarts, joins your WiFi and shows the time within a minute. Summer time changes by itself.</li>
+  </ol>
+  <p class="small" style="margin-top:14px">If nobody sets it up within five minutes it restarts and tries again, so you can't get it stuck.</p>
+
+  <h3 style="margin-top:40px">The button on top</h3>
+  <div class="btns">
+    <div class="btn"><div class="k">Press</div>Shows the date for four seconds: day, month, year.</div>
+    <div class="btn"><div class="k">Press again</div>While the date is showing: the number of days until your birthday.</div>
+    <div class="btn"><div class="k">And again</div>While the countdown is showing: today's sunrise, then sunset, for Fingringhoe. The button glows for sunrise.</div>
+    <div class="btn"><div class="k">Hold 3 s</div>Spins every tube through all ten digits. It also does this by itself every ten minutes, which keeps the tubes healthy.</div>
+    <div class="btn"><div class="k">Hold 10 s</div>Forgets the WiFi and goes back to setup mode. Only needed for a new router.</div>
+  </div>
+
+  <h3 style="margin-top:40px">Settings</h3>
+  <p>On a phone or computer on the same WiFi, open <b>http://dg1-clock.local</b>. If that doesn't load, use the number the clock shows on its tubes for a few seconds after it starts: for example 192 168, then 001 195 means <b>http://192.168.1.195</b>.</p>
+  <div class="btns">
+    <div class="btn"><div class="k">Time</div>12 or 24-hour, a leading zero on the hours, UK time or UTC, and the order of day, month and year.</div>
+    <div class="btn"><div class="k">Colon</div>Steady, blinking once a second, or off.</div>
+    <div class="btn"><div class="k">Brightness</div>Follow the room light, or a fixed level, and how dim it may go in the dark. The button's light can follow the tubes, stay fixed, or be off.</div>
+    <div class="btn"><div class="k">Ship's bells</div>Every half hour the button light strikes the bells of the watch, in pairs, from one bell to eight.</div>
+    <div class="btn"><div class="k">Timer</div>Set the minutes on the settings page. The tubes count down, then flash 00 00 00 with the button light until you press it.</div>
+    <div class="btn"><div class="k">Stopwatch</div>Start it from the settings page; then the button starts and stops it. Hold the button for 3 seconds to clear it.</div>
+    <div class="btn"><div class="k">Night</div>Between hours you choose, dim the tubes or switch them off; with them off, a press shows the time for 15 seconds.</div>
+  </div>
+
+  <h3 style="margin-top:40px">Keeping time</h3>
+  <div class="btns">
+    <div class="btn"><div class="k">Hourly</div>It checks the time with an internet time server about once an hour. In between it keeps time itself, drifting no more than a few seconds a day before the next check corrects it.</div>
+    <div class="btn"><div class="k">WiFi drops</div>No problem. It carries on keeping time and catches up when the WiFi comes back.</div>
+    <div class="btn"><div class="k">Power cut</div>It has no battery, so after being unplugged it needs WiFi to find the time again. Until then a single 0 walks along the tubes. If your router is still starting up, it keeps retrying by itself.</div>
+    <div class="btn"><div class="k">Summer time</div>UK summer and winter time change by themselves; that's worked out inside the clock.</div>
+  </div>
+
+  <div class="two">
+    <div>
+      <h3>It looks after itself</h3>
+      <p>And on your birthday, it has a little surprise of its own.</p>
+      <p>A small light sensor dims the tubes when the room goes dark, so it won't light up the bedroom at night. Updates to its software can be sent over WiFi, so it never needs opening for that.</p>
+    </div>
+    <div class="warn">
+      <h3>Please don't open it while it's plugged in</h3>
+      <p style="margin:0">The tubes run on about 185 volts. It's fused and the current is tiny, but it would give you a nasty jolt. Unplug it and wait a minute before taking the base off.</p>
+    </div>
+  </div>
+</div></section>
+
+<style>
+.how{background:var(--bg2);border-block:1px solid var(--rule)}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0;margin-top:26px}
+.flow div{padding:16px 18px 16px 0;border-top:2px solid var(--rule);position:relative}
+.flow div::before{content:"";position:absolute;top:-7px;left:0;width:12px;height:12px;border-radius:50%;background:var(--neon);box-shadow:0 0 10px #ff6a2b}
+.flow strong{display:block;font:700 22px/1.1 "Saira Condensed",sans-serif;margin:8px 0 4px}
+</style>
+<section class="band how" id="how"><div class="wrap">
+  <h2>How a nixie tube works</h2>
+  <div class="two" style="margin-top:0">
+    <p>Each tube is a glass bottle of neon gas with ten thin metal numerals stacked one behind the other, 0 to 9, and a fine wire mesh around them. Put about 170 volts between the mesh and one numeral and the gas around that numeral glows orange. That glow is the digit you see. Look closely and you'll see the unlit numerals sitting behind the lit one.</p>
+    <p>These are IN-14 tubes, made in the Soviet Union decades ago and shipped from Latvia. The two dots between the digits are tiny IN-3 neon lamps. Look closely at the IN-14's 5: it's the 2, upside down.</p>
+  </div>
+  <div class="flow">
+    <div><strong>Time from the internet</strong>A small ESP32 computer asks a time server over WiFi, then keeps time itself.</div>
+    <div><strong>12 V to 185 V</strong>A tiny power module lifts the plug's 12 volts to the 185 the tubes need.</div>
+    <div><strong>One tube at a time</strong>Only one tube is ever lit. It flicks through all six about 120 times a second, too fast to see.</div>
+    <div><strong>24 switches</strong>Transistors on the main board turn the high voltage on and off for each tube and each digit.</div>
+  </div>
+</div></section>
+
+
+<style>
+.hood .two{margin-top:0}
+.dias{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px;margin-top:26px}
+.dia{background:var(--bg2);border:1px solid var(--rule);border-radius:10px;padding:0;color:var(--ink);text-align:left;cursor:zoom-in;font:inherit;overflow:hidden}
+.dia:focus-visible{outline:2px solid var(--neon);outline-offset:2px}
+.dia img{width:100%;aspect-ratio:4/3;object-fit:cover;object-position:top left;background:#fff}
+.dia span{display:block;padding:12px 14px 14px;font-size:15px;color:var(--dim)}
+.dia b{display:block;color:var(--ink);font-size:17px}
+dialog{max-width:min(96vw,1400px);width:96vw;max-height:92vh;padding:0;border:1px solid var(--rule);border-radius:10px;background:#fff;color:#111}
+dialog::backdrop{background:#000c}
+.dbar{position:sticky;top:0;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 10px 8px 16px;background:var(--bg);color:var(--ink)}
+.dbar button{min-height:44px;min-width:44px;border-radius:22px;border:1px solid var(--cu);background:none;color:var(--ink);font:600 16px "Source Sans 3",sans-serif;padding:0 16px;cursor:pointer}
+.dimg{overflow:auto;max-height:calc(92vh - 60px)}
+.dimg img{width:100%;max-width:none;cursor:zoom-in}
+.dimg.big img{width:220%;cursor:zoom-out}
+details{margin-top:30px;border:1px solid var(--rule);border-radius:10px;background:var(--bg2)}
+summary{cursor:pointer;padding:14px 18px;font:700 22px "Saira Condensed",sans-serif;min-height:44px}
+pre{margin:0;padding:16px 18px;max-height:70vh;overflow:auto;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;color:#e8dfd0;border-top:1px solid var(--rule)}
+</style>
+<section class="band hood" id="hood"><div class="wrap">
+  <h2>Under the hood</h2>
+  <div class="two">
+    <div>
+      <h3>The controller</h3>
+      <p>The brain is an ESP32, a small dual-core computer with WiFi built in. One core looks after the WiFi and the time; the other does nothing but drive the tubes. It lights tube 1 for 1.2 milliseconds, switches everything off for 0.15 ms so no ghost of the last digit lingers, then moves to tube 2, and so on round all six, about 120 times a second.</p>
+      <p>Brightness is simply how much of each 1.2 ms slot the tube is actually on. The light sensor sets that, smoothed so it never jumps.</p>
+    </div>
+    <div>
+      <h3>The switching</h3>
+      <p>The ESP32's pins only give 3.3 volts, so transistors do the heavy lifting. Each tube's mesh (the anode) has a high-side switch: an MPSA42 that turns on an MPSA92 to connect it to 185 V through a 6.8k resistor. Each digit has a low-side MPSA42 that connects it to ground.</p>
+      <p>All six tubes share the ten digit lines (every "7" is wired to every other "7"), so the board needs only 16 wires to the tubes instead of 66. Light tube 3 and line 7 together and only tube 3 shows a 7.</p>
+    </div>
+  </div>
+  <div class="dias" id="dias"></div>
+  <details id="code">
+    <summary>Read the clock's code</summary>
+    <pre id="src">Loading…</pre>
+  </details>
+</div></section>
+
+<dialog id="dlg" aria-label="Diagram">
+  <div class="dbar"><b id="dt"></b><span><button id="dz">Zoom</button> <button id="dx">Close</button></span></div>
+  <div class="dimg" id="dw"><img id="di" alt=""></div>
+</dialog>
+
+<style>
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:26px 18px;margin-top:18px}
+.nums div{border-left:2px solid var(--cu);padding-left:14px}
+.nums b{display:block;font:700 clamp(40px,5vw,58px)/1 "Saira Condensed",sans-serif;color:var(--neon)}
+</style>
+<section class="band"><div class="wrap">
+  <h2>DG-1 by the numbers</h2>
+  <div class="nums">
+    <div><b>6</b>IN-14 nixie tubes</div>
+    <div><b>4</b>IN-3 neon lamps for the colons</div>
+    <div><b>185</b>volts on the tubes</div>
+    <div><b>24</b>transistors</div>
+    <div><b>61</b>resistors</div>
+    <div><b>142</b>copper tracks cut by hand</div>
+    <div><b>420</b>solder joints, about</div>
+    <div><b>1</b>fuse blown in testing</div>
+    <div><b>66</b>joints soldered twice</div>
+  </div>
+</div></section>
+
+<style>
+.oops{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:22px 28px;margin-top:22px}
+.oops div{border-left:2px solid var(--neon);padding-left:16px}
+.oops h3{font-size:22px;margin-bottom:6px;color:var(--ink)}
+.oops p{margin:0;color:var(--dim)}
+</style>
+<section class="band" id="oops"><div class="wrap">
+  <h2>What went wrong along the way</h2>
+  <p>No clock gets built without a few setbacks. These are the ones DG-1 survived.</p>
+  <div class="oops">
+    <div><h3>The bang</h3><p>On the very first lamp test, a resistor that should have been in the circuit wasn't. The fuse did its job. Since then, every power-up starts with a meter check.</p></div>
+    <div><h3>The ruined tip</h3><p>One evening the iron was running at 440 &deg;C with a dry tip. The solder balled up, the acrylic melted and nothing would stick. A new tip, a lower temperature and plenty of flux fixed the soldering. That evening's joints came back to haunt us later.</p></div>
+    <div><h3>The backwards brain</h3><p>The little computer was plugged in the wrong way round, which would have put 5 V into a signal pin at the first switch-on. A photo sent for checking caught it just in time. It now has a dot on it, and a matching dot on the board.</p></div>
+    <div><h3>The invisible film</h3><p>At first light only three tubes worked and the colons stayed dark. The culprit was a film of flux inside the sockets that hold the computer: its pins only connected when rubbed. A scrub with alcohol brought everything to life.</p></div>
+    <div><h3>The ghosts of the ruined tip</h3><p>Then a 5, two 7s and a 4 went missing on three tubes, and others vanished whenever a tube was touched. These were the cold joints from that 440 &deg;C evening. All 66 joints on the tube carrier were soldered again, and every digit came back.</p></div>
+    <div><h3>The forgotten hole</h3><p>The light sensor that dims the tubes at night needed a hole that never made it onto the drilling template. It went in at the last minute, at the opposite end from the button to balance it.</p></div>
+  </div>
+</div></section>
+
+<style>
+.build{background:var(--bg2);border-top:1px solid var(--rule)}
+.gal{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:12px;margin-top:20px}
+.gal figure{flex:0 0 min(78vw,340px);margin:0;scroll-snap-align:start}
+.gal img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:#0003}
+.gal figcaption{font-size:15px;color:var(--dim);margin-top:8px}
+.gal figcaption b{color:var(--ink)}
+.nav{display:flex;gap:10px;justify-content:flex-end}
+.nav button{min-width:48px;min-height:44px;border-radius:22px;border:1px solid var(--cu);background:none;color:var(--ink);font:600 20px "Source Sans 3",sans-serif;cursor:pointer}
+.nav button:focus-visible{outline:2px solid var(--neon);outline-offset:2px}
+</style>
+<section class="band build" id="build"><div class="wrap">
+  <div style="display:flex;justify-content:space-between;align-items:end;gap:16px;flex-wrap:wrap">
+    <h2 style="margin:0">How it was made</h2>
+    <div class="nav"><button id="prev" aria-label="Previous photo">&larr;</button><button id="next" aria-label="Next photo">&rarr;</button></div>
+  </div>
+  <div class="gal" id="gal"></div>
+</div></section>
+
+<style>
+footer{border-top:1px solid var(--rule);color:var(--dim);font-size:15px}
+footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+</style>
+<footer class="band" style="padding-block:28px"><div class="wrap">
+  <span>DG-1 · built by Doug, December 2026 · for Paul</span>
+  <span><a href="#setup">WiFi setup</a> · <a href="#hood">Under the hood</a> · <a href="#oops">What went wrong</a> · <a href="#build">The build</a></span>
+</div></footer>
+
+<script>
+{
+  const shots = [
+    ["timber","The wood","It started as plain boards on the saw bench."],
+    ["tray","Routing","The base routed out into a shallow tray."],
+    ["box","The case","Cut, glued and routed."],
+    ["frame","Taking shape","The frame of the case."],
+    ["top","Six holes","The top, drilled for the six tubes."],
+    ["casetop","Lid on","The top sitting on the case for the first time."],
+    ["rings","Copper rings","A ring of copper for each tube to stand in."],
+    ["ringclose","Close up","One ring, set flush into the wood."],
+    ["firsttube","First tube in","The first IN-14 standing in its ring."],
+    ["post","Colon posts","Small wooden posts hold the IN-3 lamps that make the colons."],
+    ["in3","IN-3 lamp","One of the tiny neon lamps for the colons."],
+    ["pins2","Thirteen pins","The base of an IN-14: a pin for each digit, two for the decimal points, one for the mesh."],
+    ["carrier","The carrier","Each tube plugs into sockets set in a strip of clear acrylic."],
+    ["wired","Wired up","Every digit of every tube joined along the strip: sixteen wires instead of sixty-six."],
+    ["glow1","First glow","The first neon lamp glowing on the bench, at 185 volts."],
+    ["glow4","Four that match","Four lamps chosen from twenty-five so the colons glow evenly."],
+    ["blank","A blank board","Where the circuit started: plain copper strips."],
+    ["cuts","142 cuts","The copper side, with the strips cut by hand to make the circuit."],
+    ["firstlinks","First links","The first wire links soldered in."],
+    ["resistors","Resistors in","Sixty-one resistors, each checked before soldering."],
+    ["board1","The driver board","Transistors going in: twenty-four of them."],
+    ["board2","Row by row","Every part placed by hand, checked, then soldered."],
+    ["links","The last links","The long wires that carry each signal to the little computer."],
+    ["esp32","The brain","The ESP32: a small computer with WiFi, about the size of a stick of gum."],
+    ["incase","Into the case","The finished board on its clear base, under the tubes' copper rings."],
+    ["supplies","Two power supplies","One lifts 12 V to 185 V for the tubes; the other makes 5 V for the computer."],
+    ["carrierin","Carrier fitted","The tube carrier screwed in under the top, its wires leaving at one end."],
+    ["in3wired","Colons wired","The four IN-3 lamps wired in their posts."],
+    ["spaghetti","Everything connected","Tubes, lamps, button, sensor and power, all joined to the board."],
+    ["three","First light","23 December: three tubes lit, three dark. The cause was a film of flux in the computer's sockets."],
+    ["alllit","All six","The same evening, after cleaning the sockets and reflowing the carrier: every tube, every digit, both colons."]
+  ];
+  const g = document.getElementById("gal");
+  g.innerHTML = shots.map(([f, t, c]) =>
+    `<figure><img src="img/${f}.jpg" alt="${t}" loading="lazy"><figcaption><b>${t}.</b> ${c}</figcaption></figure>`).join("");
+  const step = d => g.scrollBy({left: d * (g.querySelector("figure").offsetWidth + 16), behavior: "smooth"});
+  document.getElementById("prev").addEventListener("click", () => step(-1));
+  document.getElementById("next").addEventListener("click", () => step(1));
+  g.tabIndex = 0;
+  g.addEventListener("keydown", e => { if (e.key === "ArrowRight") step(1); if (e.key === "ArrowLeft") step(-1); });
+
+
+  const dias = [
+    ["schematic","The circuit","Power, the anode and digit switches, the colon, the button and the light sensor."],
+    ["board-top","The main board","Every part in its place on the stripboard, seen from above."],
+    ["board-copper","The copper side","The 142 cuts that turn plain copper strips into circuits."],
+    ["links","Wire links","The 29 links on the board, each traced end to end."],
+    ["carrier","The tube carrier","How the 13 pins of six tubes become 16 wires."],
+    ["colon","The colon posts","How the IN-3 lamps sit in their wooden posts."],
+    ["in3","Colon wiring","Four neon lamps, each with its own resistor, switched together as one."],
+    ["offboard","Off-board wiring","Where the tubes, lamps, button, sensor and power join the board."],
+    ["button","Button and light sensor","The lit button on top, and the sensor that dims the tubes at night."],
+    ["base","Inside the base","Where the board, the two power supplies and the wiring sit, as built."],
+    ["power","Power wiring","From the 12 V plug, through the fuse, to the 185 V and 5 V supplies."]
+  ];
+  const dg = document.getElementById("dias");
+  dg.innerHTML = dias.map(([f, t, c], i) =>
+    `<button class="dia" data-i="${i}"><img src="dia/${f}-t.jpg" alt="" loading="lazy"><span><b>${t}</b>${c}</span></button>`).join("");
+  const dlg = document.getElementById("dlg"), di = document.getElementById("di"), dw = document.getElementById("dw");
+  dg.addEventListener("click", e => {
+    const b = e.target.closest(".dia"); if (!b) return;
+    const [f, t] = dias[+b.dataset.i];
+    di.src = `dia/${f}.png`; di.alt = t; document.getElementById("dt").textContent = t;
+    dw.classList.remove("big"); dlg.showModal();
+  });
+  const zoom = () => dw.classList.toggle("big");
+  document.getElementById("dz").addEventListener("click", zoom);
+  di.addEventListener("click", zoom);
+  document.getElementById("dx").addEventListener("click", () => dlg.close());
+  dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
+
+  document.getElementById("code").addEventListener("toggle", async e => {
+    const pre = document.getElementById("src");
+    if (!e.target.open || pre.dataset.done) return;
+    try { const r = await fetch("code/DG1_clock.txt"); pre.textContent = await r.text(); pre.dataset.done = 1; }
+    catch { pre.textContent = "The code couldn't be loaded here."; }
+  });
+
+  const digits = document.querySelectorAll("#clk span");
+  const cols = [document.getElementById("c1"), document.getElementById("c2")];
+  const tick = () => {
+    const n = new Date(), p = x => String(x).padStart(2, "0");
+    const s = p(n.getHours()) + p(n.getMinutes()) + p(n.getSeconds());
+    digits.forEach((d, i) => d.textContent = s[i]);
+    const on = n.getMilliseconds() < 500;
+    cols.forEach(c => c.classList.toggle("off", !on));
+  };
+  tick(); setInterval(tick, 250);
+  try { if (matchMedia("(prefers-reduced-motion: reduce)").matches) document.getElementById("hv").pause(); } catch (e) {}
+}
+</script>
+</body>
+</html>

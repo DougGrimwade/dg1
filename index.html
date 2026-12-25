@@ -14,7 +14,7 @@ html{scroll-padding-top:20px}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Source Sans 3",system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:"Saira Condensed","Arial Narrow",sans-serif;font-weight:700;line-height:1.05;margin:0 0 .5em}
 h2{font-size:clamp(32px,4.5vw,48px)}h3{font-size:24px;color:var(--cu)}
-p{margin:0 0 1em;max-width:68ch}
+p{margin:0 0 1em}
 a{color:var(--cu)}
 img{max-width:100%;display:block}
 .band{padding:clamp(36px,5vw,72px) max(5vw,16px)}
@@ -46,21 +46,21 @@ img{max-width:100%;display:block}
     </div>
     <p class="small">The time now, the way DG-1 shows it.</p>
   </div>
-  <figure><video id="hv" src="img/firstlight.mp4" poster="img/hero.jpg" autoplay muted loop playsinline aria-label="DG-1 running: six glowing orange nixie tubes showing the time, with glowing colon lamps between them, on a wooden case"></video><figcaption class="small" style="margin-top:8px">First light, 23 December 2026.</figcaption></figure>
+  <figure><video id="hv" src="img/christmas.mp4" poster="img/finished.jpg" autoplay muted loop playsinline aria-label="DG-1 running: six glowing orange nixie tubes showing the time, with glowing colon lamps between them, on a wooden case"></video><figcaption class="small" style="margin-top:8px">Finished, Christmas Eve 2026.</figcaption></figure>
 </div></header>
 
 <style>
 .note{background:var(--bg2);border-block:1px solid var(--rule)}
-.note blockquote{margin:0;font:500 clamp(22px,2.6vw,30px)/1.35 "Saira Condensed",sans-serif;max-width:46ch}
+.note blockquote{margin:0;font:500 clamp(22px,2.6vw,30px)/1.35 "Saira Condensed",sans-serif;max-width:none}
 .note cite{display:block;margin-top:14px;font-style:normal;color:var(--cu);font-size:17px}
 </style>
 <section class="band note"><div class="wrap">
-  <blockquote>Paul, I wanted to make you something rather than buy it. Old instruments, glowing glass and a bit of engineering seemed about right. It took most of December, a few hundred solder joints and one blown fuse. Happy Christmas.</blockquote>
+  <blockquote>Paul, this year's Secret Santa gift harks back 50 years to old days of the Soviet Union. Old instruments, glowing glass and a bit of engineering seemed about right. It took most of December, a few hundred solder joints, one blown fuse, a marriage and a lot of luck. I hope you like it. Happy Christmas x.</blockquote>
   <cite>Doug</cite>
 </div></section>
 
 <style>
-.steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;max-width:900px;margin:26px 0 0;padding:0;list-style:none;counter-reset:s}
+.steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:26px 0 0;padding:0;list-style:none;counter-reset:s}
 .steps li{background:var(--bg2);border:1px solid var(--rule);border-radius:10px;padding:18px 18px 16px;counter-increment:s}
 .steps li::before{content:counter(s);display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--neon);color:#1a0d05;font:700 19px "Saira Condensed",sans-serif;margin-bottom:10px}
 .steps strong{display:block;font-size:18px;margin-bottom:4px}
@@ -87,14 +87,14 @@ img{max-width:100%;display:block}
   <h3 style="margin-top:40px">The button on top</h3>
   <div class="btns">
     <div class="btn"><div class="k">Press</div>Shows the date for four seconds: day, month, year.</div>
-    <div class="btn"><div class="k">Press again</div>While the date is showing: the number of days until your birthday.</div>
+    <div class="btn"><div class="k">Press again</div>While the date is showing: the number of days until your birthday. And on your birthday, it has a little surprise of its own.</div>
     <div class="btn"><div class="k">And again</div>While the countdown is showing: today's sunrise, then sunset, for Fingringhoe. The button glows for sunrise.</div>
     <div class="btn"><div class="k">Hold 3 s</div>Spins every tube through all ten digits. It also does this by itself every ten minutes, which keeps the tubes healthy.</div>
     <div class="btn"><div class="k">Hold 10 s</div>Forgets the WiFi and goes back to setup mode. Only needed for a new router.</div>
   </div>
 
   <h3 style="margin-top:40px">Settings</h3>
-  <p>On a phone or computer on the same WiFi, open <b>http://dg1-clock.local</b>. If that doesn't load, use the number the clock shows on its tubes for a few seconds after it starts: for example 192 168, then 001 195 means <b>http://192.168.1.195</b>.</p>
+  <p>On a phone or computer on the same WiFi, open <b>http://dg1-clock.local</b>. If that doesn't load, use the number the clock shows on its tubes for a few seconds after it starts: for example 192 168, then 001 195 means <b>http://192.168.1.195</b>. The page has tabs for each group of settings, a Button tab listing everything the button does, and a Demo tab that shows each feature on the tubes at a tap.</p>
   <div class="btns">
     <div class="btn"><div class="k">Time</div>12 or 24-hour, a leading zero on the hours, UK time or UTC, and the order of day, month and year.</div>
     <div class="btn"><div class="k">Colon</div>Steady, blinking once a second, or off.</div>
@@ -116,7 +116,6 @@ img{max-width:100%;display:block}
   <div class="two">
     <div>
       <h3>It looks after itself</h3>
-      <p>And on your birthday, it has a little surprise of its own.</p>
       <p>A small light sensor dims the tubes when the room goes dark, so it won't light up the bedroom at night. Updates to its software can be sent over WiFi, so it never needs opening for that.</p>
     </div>
     <div class="warn">
@@ -209,7 +208,8 @@ pre{margin:0;padding:16px 18px;max-height:70vh;overflow:auto;font:13px/1.5 ui-mo
     <div><b>142</b>copper tracks cut by hand</div>
     <div><b>420</b>solder joints, about</div>
     <div><b>1</b>fuse blown in testing</div>
-    <div><b>66</b>joints soldered twice</div>
+    <div><b>66</b>joints resoldered</div>
+    <div><b>0</b>electric shocks</div>
   </div>
 </div></section>
 
@@ -236,7 +236,7 @@ pre{margin:0;padding:16px 18px;max-height:70vh;overflow:auto;font:13px/1.5 ui-mo
 .build{background:var(--bg2);border-top:1px solid var(--rule)}
 .gal{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:12px;margin-top:20px}
 .gal figure{flex:0 0 min(78vw,340px);margin:0;scroll-snap-align:start}
-.gal img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:#0003}
+.gal img{width:100%;height:min(104vw,453px);aspect-ratio:auto;object-fit:cover;border-radius:8px;background:#0003}
 .gal figcaption{font-size:15px;color:var(--dim);margin-top:8px}
 .gal figcaption b{color:var(--ink)}
 .nav{display:flex;gap:10px;justify-content:flex-end}
@@ -269,7 +269,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
     ["frame","Taking shape","The frame of the case."],
     ["top","Six holes","The top, drilled for the six tubes."],
     ["casetop","Lid on","The top sitting on the case for the first time."],
-    ["rings","Copper rings","A ring of copper for each tube to stand in."],
+    ["rings","Copper rings","A ring for each tube to stand in, sliced from 22 mm copper plumbing pipe."],
     ["ringclose","Close up","One ring, set flush into the wood."],
     ["firsttube","First tube in","The first IN-14 standing in its ring."],
     ["post","Colon posts","Small wooden posts hold the IN-3 lamps that make the colons."],
@@ -293,7 +293,9 @@ footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
     ["in3wired","Colons wired","The four IN-3 lamps wired in their posts."],
     ["spaghetti","Everything connected","Tubes, lamps, button, sensor and power, all joined to the board."],
     ["three","First light","23 December: three tubes lit, three dark. The cause was a film of flux in the computer's sockets."],
-    ["alllit","All six","The same evening, after cleaning the sockets and reflowing the carrier: every tube, every digit, both colons."]
+    ["alllit","All six","The same evening, after cleaning the sockets and reflowing the carrier: every tube, every digit, both colons."],
+    ["base","Underneath","The clear base screwed on, with the QR card and the 185 V warning over the power supply."],
+    ["finished","Finished","Christmas Eve 2026: waxed, on its feet and ready to wrap."]
   ];
   const g = document.getElementById("gal");
   g.innerHTML = shots.map(([f, t, c]) =>

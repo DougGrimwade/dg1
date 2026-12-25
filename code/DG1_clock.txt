@@ -1,4 +1,4 @@
-// DG-1 nixie clock firmware (rev 24 Dec 2026 d: settings page, ship's bells, timer, stopwatch, sunrise/sunset)
+// DG-1 nixie clock firmware (rev 24 Dec 2026 g: settings page, ship's bells, timer, stopwatch, sunrise/sunset)
 // Board: "ESP32 Dev Module" (esp32 by Espressif Systems, version 3.x)
 // Library needed: "WiFiManager" by tzapu (Library Manager)
 //
@@ -75,8 +75,11 @@ struct Settings {
   uint8_t spinMins = 10;    // digit spin every N minutes (keeps the tubes healthy)
   uint8_t tz = 0;           // 0 UK, 1 UTC
   uint8_t bells = 1;        // ship's bells on the button light
+  uint8_t colonPct = 70;    // colon brightness relative to the digits, %
   float lat = 51.85f, lon = 0.95f;   // for sunrise / sunset: Fingringhoe, Essex
+  String place = "Fingringhoe, Essex";   // shown on the settings page; the phone looks up lat / lon
 } S;
+const char* SITE_URL = "https://douggrimwade.github.io/dg1/";
 Preferences prefs;
 WebServer web(80);
 
@@ -90,8 +93,9 @@ void loadSettings() {
   S.nightStart = prefs.getUChar("nights", S.nightStart); S.nightEnd = prefs.getUChar("nighte", S.nightEnd);
   S.nightOff = prefs.getUChar("nightoff", S.nightOff); S.spinMins = prefs.getUChar("spin", S.spinMins);
   S.tz = prefs.getUChar("tz", S.tz);
-  S.bells = prefs.getUChar("bells", S.bells);
+  S.bells = prefs.getUChar("bells", S.bells); S.colonPct = prefs.getUChar("colonp", S.colonPct);
   S.lat = prefs.getFloat("lat", S.lat); S.lon = prefs.getFloat("lon", S.lon);
+  S.place = prefs.getString("place", S.place);
   prefs.end();
 }
 void saveSettings() {
@@ -101,7 +105,8 @@ void saveSettings() {
   prefs.putUChar("minb", S.minBright); prefs.putUChar("ledm", S.ledMode); prefs.putUChar("ledp", S.ledPct);
   prefs.putUChar("nighton", S.nightOn); prefs.putUChar("nights", S.nightStart); prefs.putUChar("nighte", S.nightEnd);
   prefs.putUChar("nightoff", S.nightOff); prefs.putUChar("spin", S.spinMins); prefs.putUChar("tz", S.tz);
-  prefs.putUChar("bells", S.bells); prefs.putFloat("lat", S.lat); prefs.putFloat("lon", S.lon);
+  prefs.putUChar("bells", S.bells); prefs.putUChar("colonp", S.colonPct); prefs.putFloat("lat", S.lat); prefs.putFloat("lon", S.lon);
+  prefs.putString("place", S.place);
   prefs.end();
 }
 void applyTimezone() { setenv("TZ", S.tz ? TZ_UTC : TZ_UK, 1); tzset(); }
@@ -142,7 +147,12 @@ void setDigits(int a, int b, int c, int d, int e, int f) {
 
 void ledLevel(int v) { ledcWrite(PIN_LED, v); }      // 0..255
 // colon IN-3s: PWM so they dim with the tubes (duty follows the brightness)
-void colon(bool on) { ledcWrite(PIN_COLON, on ? int(255.0f * onUs / (SLOT_US - MIN_GAP_US)) : 0); }
+// The two colons share one switch, so when the first two tubes are blank (timer under an hour, sun times,
+// countdowns) both stay off rather than light a colon beside dark tubes. colonPct trims them to match the digits.
+void colon(bool on) {
+  if (shown[0] == BLANK && shown[1] == BLANK) on = false;
+  ledcWrite(PIN_COLON, on ? int(255.0f * S.colonPct / 100.0f * onUs / (SLOT_US - MIN_GAP_US)) : 0);
+}
 // button light from the settings: off, following the tubes, or a fixed level
 void buttonLight(bool tubesOff) {
   if (S.ledMode == 0 || tubesOff) { ledLevel(0); return; }
@@ -154,6 +164,7 @@ void buttonLight(bool tubesOff) {
 // ---------------------------------------------------------------- brightness
 float ldrAvg = -1;
 bool nightDim = false;                   // set by loop() during night hours (dim option)
+unsigned long sweepStart = 0;            // demo: brightness sweep from dim to full
 void updateBrightness() {
   int raw = analogRead(PIN_LDR);
   ldrAvg = (ldrAvg < 0) ? raw : ldrAvg * 0.95f + raw * 0.05f;
@@ -162,6 +173,11 @@ void updateBrightness() {
   float lo = S.minBright / 100.0f;
   b = S.autoBright ? lo + (1.0f - lo) * b : S.bright / 100.0f;
   if (nightDim) b = min(b, lo);
+  if (sweepStart) {
+    unsigned long e = millis() - sweepStart;
+    if (e < 5000) b = 0.08f + 0.92f * (e < 2500 ? e / 2500.0f : (5000 - e) / 2500.0f);   // up, then back down
+    else sweepStart = 0;
+  }
   b = constrain(b, 0.05f, 1.0f);
   onUs = uint16_t(b * (SLOT_US - MIN_GAP_US));
 }
@@ -313,31 +329,71 @@ void handleRoot() {
   static const char* const NO[] = {"Dim the tubes", "Turn the tubes off"};
   static const char* const TZ[] = {"UK (with summer time)", "UTC"};
   String h = F("<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
-    "<title>DG-1 settings</title><style>body{font:17px system-ui,sans-serif;background:#0f1c1b;color:#efe6d8;margin:0;padding:18px;max-width:520px}"
-    "h1{color:#ff6a2b;font-size:28px;margin:0 0 4px}h2{color:#d08a52;font-size:18px;margin:22px 0 6px}"
+    "<title>DG-1 settings</title><style>body{font:17px system-ui,sans-serif;background:#0f1c1b;color:#efe6d8;margin:0;padding:16px;max-width:540px}"
+    "h1{color:#ff6a2b;font-size:26px;margin:0 0 10px}"
+    "nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}nav button{margin:0;font-size:15px;padding:8px 13px;border-radius:18px;border:1px solid #d08a52;background:none;color:#efe6d8}"
+    "nav button.on{background:#d08a52;color:#1a0d05}"
     "label{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #2b403e}"
     "select,input{font-size:16px;padding:6px;border-radius:6px;border:1px solid #d08a52;background:#162827;color:#efe6d8}"
-    "input{width:70px}button{margin-top:20px;font-size:18px;padding:12px 26px;border-radius:24px;border:0;background:#ff6a2b;color:#1a0d05}"
-    "p{color:#b9b0a2;font-size:15px}</style></head><body><h1>DG-1 settings</h1><p>Changes take effect as soon as you save, and are kept through power cuts.</p><form action='/save'>");
-  h += "<h2>Time</h2>" + sel("h24", "Clock", H, 2, S.h24) + sel("lzero", "Leading zero (09:05)", YN, 2, S.lzero)
-     + sel("tz", "Time zone", TZ, 2, S.tz) + sel("colon", "Colon", COL, 3, S.colonMode) + sel("datef", "Date order", DF, 3, S.dateFmt);
-  h += "<h2>Brightness</h2>" + sel("autob", "Brightness", BR, 2, S.autoBright) + num("bright", "Fixed level", S.bright, 10, 100, "%")
-     + num("minb", "Dimmest in a dark room", S.minBright, 5, 100, "%");
-  h += "<h2>Button light</h2>" + sel("ledm", "Button light", LED, 3, S.ledMode) + num("ledp", "Level", S.ledPct, 0, 100, "%");
-  h += "<h2>Night</h2>" + sel("nighton", "Night mode", YN, 2, S.nightOn) + num("nights", "From", S.nightStart, 0, 23, ":00")
-     + num("nighte", "Until", S.nightEnd, 0, 23, ":00") + sel("nightoff", "At night", NO, 2, S.nightOff);
-  h += "<h2>Tube care</h2>" + num("spin", "Digit spin every", S.spinMins, 5, 60, "min");
-  h += "<h2>Ship's bells</h2>" + sel("bells", "Bells on the button light", YN, 2, S.bells);
-  h += "<h2>Sunrise and sunset</h2><label>Latitude<input type='number' step='0.01' name='lat' value='" + String(S.lat, 2) + "'></label>"
-       "<label>Longitude (east +)<input type='number' step='0.01' name='lon' value='" + String(S.lon, 2) + "'></label>";
-  h += F("<p>The spin runs every digit on every tube, which keeps the unused ones healthy. Every 10 to 15 minutes is ideal.</p>"
-         "<button type='submit'>Save</button></form>"
-         "<h2>Timer</h2><form action='/timer'><label>Minutes<input type='number' name='m' min='1' max='600' value='10'></label>"
-         "<button type='submit'>Start timer</button></form><form action='/timer'><input type='hidden' name='m' value='0'>"
-         "<button type='submit' style='background:#d08a52'>Stop timer</button></form>"
-         "<h2>Stopwatch</h2><p>The button on the clock also starts and stops it while it's showing.</p>"
-         "<form action='/sw'><button name='a' value='go'>Start / stop</button> <button name='a' value='clear' style='background:#d08a52'>Clear</button></form>"
-         "</body></html>");
+    "input{width:70px}button{margin-top:16px;font-size:17px;padding:11px 22px;border-radius:24px;border:0;background:#ff6a2b;color:#1a0d05}"
+    ".grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.grid button{margin:0;width:100%}"
+    "p{color:#b9b0a2;font-size:15px}.tab{display:none}a{color:#ff6a2b}"
+    "table{width:100%;border-collapse:collapse}td{padding:9px 4px;border-bottom:1px solid #2b403e;vertical-align:top}td:first-child{color:#d08a52;white-space:nowrap;padding-right:12px}"
+    "#findrow{display:flex;gap:8px;padding:9px 0}#findrow input{flex:1;width:auto}#findrow button{margin:0;padding:6px 14px;font-size:15px}#found{font-size:14px;margin:0 0 4px}</style></head><body><h1>DG-1 settings</h1>"
+    "<nav><button data-t='time'>Time</button><button data-t='display'>Display</button><button data-t='night'>Night</button>"
+    "<button data-t='extras'>Extras</button><button data-t='timer'>Timer</button><button data-t='button'>Button</button><button data-t='demo'>Demo</button></nav>"
+    "<form action='/save'>");
+  h += "<section class='tab' id='t-time'>" + sel("h24", "Clock", H, 2, S.h24) + sel("lzero", "Leading zero (09:05)", YN, 2, S.lzero)
+     + sel("tz", "Time zone", TZ, 2, S.tz) + sel("datef", "Date order", DF, 3, S.dateFmt) + "</section>";
+  h += "<section class='tab' id='t-display'>" + sel("autob", "Brightness", BR, 2, S.autoBright) + num("bright", "Fixed level", S.bright, 10, 100, "%")
+     + num("minb", "Dimmest in a dark room", S.minBright, 5, 100, "%") + sel("colon", "Colon", COL, 3, S.colonMode)
+     + num("colonp", "Colon brightness", S.colonPct, 10, 100, "%") + sel("ledm", "Button light", LED, 3, S.ledMode)
+     + num("ledp", "Button light level", S.ledPct, 0, 100, "%") + "</section>";
+  h += "<section class='tab' id='t-night'>" + sel("nighton", "Night mode", YN, 2, S.nightOn) + num("nights", "From", S.nightStart, 0, 23, ":00")
+     + num("nighte", "Until", S.nightEnd, 0, 23, ":00") + sel("nightoff", "At night", NO, 2, S.nightOff)
+     + "<p>With the tubes off, a press of the button shows the time for 15 seconds.</p></section>";
+  h += "<section class='tab' id='t-extras'>" + sel("bells", "Ship's bells on the button light", YN, 2, S.bells)
+     + num("spin", "Digit spin every", S.spinMins, 5, 60, "min")
+     + "<p style='margin:14px 0 0'>Location for sunrise and sunset</p><div id='findrow'><input name='place' id='place' value='" + S.place + "'>"
+     + "<button type='button' onclick='findPlace()'>Find</button></div><p id='found'></p>"
+     + "<label>Latitude<input type='number' step='0.01' name='lat' id='lat' value='" + String(S.lat, 2) + "'></label>"
+     + "<label>Longitude (east +)<input type='number' step='0.01' name='lon' id='lon' value='" + String(S.lon, 2) + "'></label>"
+     + "<p>The spin runs every digit on every tube, which keeps the unused ones healthy. Every 10 to 15 minutes is ideal.</p></section>";
+  h += F("<button type='submit' id='save'>Save</button></form>"
+    "<section class='tab' id='t-timer'><form action='/timer'><label>Timer minutes<input type='number' name='m' min='1' max='600' value='10'></label>"
+    "<button type='submit'>Start timer</button> <button type='submit' name='m' value='0' style='background:#d08a52'>Stop timer</button></form>"
+    "<p style='margin-top:22px'>Stopwatch. The button on the clock also starts and stops it while it's showing; hold it for 3 seconds to clear.</p>"
+    "<form action='/sw'><button name='a' value='go'>Start / stop</button> <button name='a' value='clear' style='background:#d08a52'>Clear</button></form></section>"
+    "<section class='tab' id='t-button'><table>"
+    "<tr><td>Press</td><td>Shows the date</td></tr>"
+    "<tr><td>Press again</td><td>Days to Paul's birthday</td></tr>"
+    "<tr><td>And again</td><td>Sunrise, then sunset</td></tr>"
+    "<tr><td>Hold 3 s</td><td>Runs the digit spin. Also cancels a running timer, or clears the stopwatch</td></tr>"
+    "<tr><td>Hold 10 s</td><td>Forgets the WiFi and opens the <b>DG-1 Clock</b> setup network again</td></tr>"
+    "<tr><td>Stopwatch</td><td>While it's showing, a press starts and stops it</td></tr>"
+    "<tr><td>Timer alarm</td><td>A press silences the flashing</td></tr>"
+    "<tr><td>Night, tubes off</td><td>A press shows the time for 15 seconds</td></tr>"
+    "</table></section>"
+    "<section class='tab' id='t-demo'><p>Tap to see each feature on the tubes.</p><form action='/demo' class='grid'>"
+    "<button name='f' value='spin'>Digit spin</button><button name='f' value='date'>Date</button>"
+    "<button name='f' value='count'>Birthday countdown</button><button name='f' value='sun'>Sunrise and sunset</button>"
+    "<button name='f' value='bells'>Ship's bells</button><button name='f' value='sweep'>Brightness sweep</button>"
+    "<button name='f' value='timer'>10-second timer</button><button name='f' value='ip'>IP address</button>"
+    "<button name='f' value='all'>Show everything</button><button name='f' value='stop' style='background:#d08a52'>Stop</button></form></section>"
+    "<p style='margin-top:28px;text-align:center'><a href='https://douggrimwade.github.io/dg1/' target='_blank'>The story of DG-1</a></p>"
+    "<script>function findPlace(){var q=document.getElementById('place').value.split(',')[0].trim(),f=document.getElementById('found');"
+    "if(!q)return;f.textContent='Looking up...';"
+    "fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+encodeURIComponent(q)).then(r=>r.json()).then(d=>{"
+    "if(!d.results){f.textContent='Not found. Try a nearby town.';return;}var p=d.results[0];"
+    "document.getElementById('lat').value=p.latitude.toFixed(2);document.getElementById('lon').value=p.longitude.toFixed(2);"
+    "f.textContent='Found '+p.name+(p.admin1?', '+p.admin1:'')+(p.country?', '+p.country:'')+'. Press Save to keep it.';"
+    "}).catch(()=>{f.textContent='Could not reach the lookup. Type the latitude and longitude instead.';});}"
+    "function show(t){document.querySelectorAll('.tab').forEach(s=>s.style.display=s.id=='t-'+t?'block':'none');"
+    "document.querySelectorAll('nav button').forEach(b=>b.className=b.dataset.t==t?'on':'');"
+    "document.getElementById('save').style.display=['time','display','night','extras'].includes(t)?'':'none';history.replaceState(null,'','#'+t);}"
+    "document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.t));"
+    "show(['time','display','night','extras','timer','button','demo'].includes(location.hash.slice(1))?location.hash.slice(1):'time');</script>"
+    "</body></html>");
   web.send(200, "text/html", h);
 }
 int argClamp(const char* n, int cur, int lo, int hi) { return web.hasArg(n) ? constrain(web.arg(n).toInt(), lo, hi) : cur; }
@@ -351,28 +407,48 @@ void handleSave() {
   S.nightEnd = argClamp("nighte", S.nightEnd, 0, 23); S.nightOff = argClamp("nightoff", S.nightOff, 0, 1);
   S.spinMins = argClamp("spin", S.spinMins, 5, 60);
   S.bells = argClamp("bells", S.bells, 0, 1);
+  S.colonPct = argClamp("colonp", S.colonPct, 10, 100);
   if (web.hasArg("lat")) S.lat = constrain(web.arg("lat").toFloat(), -66.0f, 66.0f);
   if (web.hasArg("lon")) S.lon = constrain(web.arg("lon").toFloat(), -180.0f, 180.0f);
+  if (web.hasArg("place")) {
+    String p = web.arg("place"); p.replace("'", ""); p.replace("\"", ""); p.replace("<", ""); p.replace(">", "");
+    p.trim(); if (p.length() > 60) p = p.substring(0, 60); S.place = p;
+  }
   saveSettings(); applyTimezone();
-  web.sendHeader("Location", "/"); web.send(303);
+  web.sendHeader("Location", web.hasArg("bells") ? "/#extras" : web.hasArg("nighton") ? "/#night" : web.hasArg("autob") ? "/#display" : "/#time"); web.send(303);
 }
 
 void handleTimer() {
   int m = web.hasArg("m") ? constrain(web.arg("m").toInt(), 0, 600) : 0;
   if (m > 0) { swActive = false; swRunning = false; alarmUntil = 0; kitchenEnd = millis() + (unsigned long)m * 60000UL; kitchenOn = true; }
   else { kitchenOn = false; kitchenEnd = 0; alarmUntil = 0; }
-  web.sendHeader("Location", "/"); web.send(303);
+  web.sendHeader("Location", "/#timer"); web.send(303);
 }
 void handleSw() {
   String a = web.arg("a");
   if (a == "clear") { swActive = false; swRunning = false; swAccum = 0; }
   else { if (!swActive) { swActive = true; swAccum = 0; swRunning = false; kitchenOn = false; } swToggle(); }
-  web.sendHeader("Location", "/"); web.send(303);
+  web.sendHeader("Location", "/#timer"); web.send(303);
+}
+volatile int demoReq = 0;                // set by the demo tab, acted on in loop()
+void handleDemo() {
+  String f = web.arg("f");
+  const char* names[] = {"", "spin", "date", "count", "sun", "bells", "timer", "sweep", "ip", "all", "stop"};
+  for (int i = 1; i <= 10; i++) if (f == names[i]) demoReq = i;
+  web.sendHeader("Location", "/#demo"); web.send(303);
 }
 
 // OTA and the settings page run in their own task on core 0, clear of the display task on core 1.
 void otaTask(void*) {
   for (;;) { ArduinoOTA.handle(); web.handleClient(); vTaskDelay(pdMS_TO_TICKS(5)); }
+}
+
+// show the IP address so the settings page can be found: e.g. 192 168, then 001 195
+void showIP() {
+  IPAddress ip = WiFi.localIP();
+  setDigits(ip[0] / 100, ip[0] / 10 % 10, ip[0] % 10, ip[1] / 100, ip[1] / 10 % 10, ip[1] % 10); delay(2500);
+  setDigits(ip[2] / 100, ip[2] / 10 % 10, ip[2] % 10, ip[3] / 100, ip[3] / 10 % 10, ip[3] % 10); delay(2500);
+  setDigits(BLANK, BLANK, BLANK, BLANK, BLANK, BLANK);
 }
 
 // ---------------------------------------------------------------- setup and loop
@@ -409,18 +485,15 @@ void setup() {
   ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.onStart([]() { setDigits(BLANK, BLANK, BLANK, BLANK, BLANK, BLANK); colon(false); });
   ArduinoOTA.begin();
-  web.on("/", handleRoot); web.on("/save", handleSave); web.on("/timer", handleTimer); web.on("/sw", handleSw); web.begin();
+  web.on("/", handleRoot); web.on("/save", handleSave); web.on("/timer", handleTimer); web.on("/sw", handleSw); web.on("/demo", handleDemo); web.begin();
   MDNS.addService("http", "tcp", 80);     // announce the settings page as dg1-clock.local
   xTaskCreatePinnedToCore(otaTask, "ota", 8192, nullptr, 1, nullptr, 0);
-  // show the IP address so the settings page can be found: e.g. 192 168, then 001 195
-  IPAddress ip = WiFi.localIP();
-  setDigits(ip[0] / 100, ip[0] / 10 % 10, ip[0] % 10, ip[1] / 100, ip[1] / 10 % 10, ip[1] % 10); delay(2500);
-  setDigits(ip[2] / 100, ip[2] / 10 % 10, ip[2] % 10, ip[3] / 100, ip[3] / 10 % 10, ip[3] % 10); delay(2500);
-  setDigits(BLANK, BLANK, BLANK, BLANK, BLANK, BLANK);
+  showIP();
 }
 
 unsigned long lastLdr = 0, lastPrint = 0;
 bool tubesOff = false;
+unsigned long alarmLen = 60000;
 int lastBellKey = -1; unsigned long bellStart = 0; int bellCount = 0;
 // ship's bells: strikes in pairs, 0.3 s apart within a pair, 1 s between pairs; light on 0.15 s per strike
 bool bellLight(unsigned long m) {
@@ -432,6 +505,27 @@ bool bellLight(unsigned long m) {
   }
   if (e > (unsigned long)((bellCount + 1) / 2) * 1000UL + 500) bellCount = 0;
   return false;
+}
+
+// demo: 1 spin, 2 date, 3 countdown, 4 sun, 5 bells, 6 timer, 7 sweep, 8 IP, 9 everything, 10 stop
+int demoStep = -1; unsigned long demoNext = 0;
+const int DEMO_SEQ[] = {1, 2, 3, 4, 5, 7, 6};
+const unsigned long DEMO_LEN[] = {500, 4500, 4500, 6500, 5000, 5500, 16000};
+void startDemo(int r) {
+  unsigned long m = millis();
+  showDateUntil = showCountUntil = showSunUntil = showAgeUntil = 0;
+  switch (r) {
+    case 1: colon(false); slotMachine(2500); break;
+    case 2: showDateUntil = m + 4000; break;
+    case 3: showCountUntil = m + 4000; break;
+    case 4: showSunUntil = m + 6000; break;
+    case 5: bellCount = 8; bellStart = m + 300; break;
+    case 6: swActive = false; alarmUntil = 0; alarmLen = 5000; kitchenEnd = m + 10000; kitchenOn = true; break;
+    case 7: sweepStart = m; break;
+    case 8: colon(false); showIP(); break;
+    case 9: demoStep = 0; demoNext = m; break;
+    default: demoStep = -1; kitchenOn = false; kitchenEnd = 0; alarmUntil = 0; sweepStart = 0; bellCount = 0; break;
+  }
 }
 bool inNight(int h) {
   if (!S.nightOn || S.nightStart == S.nightEnd) return false;
@@ -447,7 +541,7 @@ void loop() {
     bool alarmFlash = alarmUntil && m < alarmUntil && (m / 250) % 2;
     if (bellLight(m) || alarmFlash) ledLevel(255); else buttonLight(tubesOff);
   }
-  if (kitchenOn && m >= kitchenEnd) { kitchenOn = false; kitchenEnd = 0; alarmUntil = m + 60000; }   // timer done: flash for a minute
+  if (kitchenOn && m >= kitchenEnd) { kitchenOn = false; kitchenEnd = 0; alarmUntil = m + alarmLen; alarmLen = 60000; }   // timer done: flash for a minute (5 s in the demo)
   if (alarmUntil && m >= alarmUntil) alarmUntil = 0;
 
   struct timeval tv; gettimeofday(&tv, nullptr);
@@ -458,6 +552,12 @@ void loop() {
     return;
   }
 
+  if (demoReq) { int r = demoReq; demoReq = 0; if (r != 9) demoStep = -1; wakeUntil = millis() + 30000; startDemo(r); }
+  if (demoStep >= 0 && millis() >= demoNext) {
+    if (demoStep >= int(sizeof(DEMO_SEQ) / sizeof(DEMO_SEQ[0]))) demoStep = -1;
+    else { int st = demoStep++; wakeUntil = millis() + 30000; startDemo(DEMO_SEQ[st]); demoNext = millis() + DEMO_LEN[st]; }
+  }
+  m = millis();
   struct tm now; localtime_r(&tv.tv_sec, &now);
   bool night = inNight(now.tm_hour);
   nightNowFlag = night;
@@ -514,7 +614,7 @@ void loop() {
     int t = sunEvent(now, rise, utcOffsetMinutes(tv.tv_sec));
     if (t < 0) setDigits(BLANK, BLANK, BLANK, BLANK, BLANK, BLANK);
     else { int hh = t / 60, mm = t % 60; if (!S.h24) { hh %= 12; if (hh == 0) hh = 12; }
-      setDigits(BLANK, hh / 10, hh % 10, mm / 10, mm % 10, BLANK); }
+      setDigits(BLANK, BLANK, hh / 10, hh % 10, mm / 10, mm % 10); }
     colon(true);
     ledLevel(rise ? 255 : 0);
   } else if (ageNow) {
